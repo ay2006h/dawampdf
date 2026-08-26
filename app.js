@@ -1,6 +1,6 @@
 /**
  * PharmaShift - نظام إدارة دوام وورديات الصيدلية
- * Production React 18: Full-Width Layout, Dark Mode Toggle, Clean PDF & Complete Data Reset
+ * Production React 18: Multi-Day Weekly Shift Assignment & Full Employee Selection
  */
 
 (function() {
@@ -307,7 +307,7 @@
     };
 
     // Modal state for day cell management
-    const [dayModal, setDayModal] = useState({ open: false, employeeId: null, dateStr: null, dayName: null });
+    const [dayModal, setDayModal] = useState({ open: false, employeeId: null, dateStr: null, dayName: null, weekDays: [] });
     const [employeeModal, setEmployeeModal] = useState({ open: false, data: null });
     const [leaveModal, setLeaveModal] = useState({ open: false, data: null });
     const [presetModal, setPresetModal] = useState({ open: false, data: null });
@@ -442,22 +442,37 @@
       return weeks;
     }, [daysInMonth]);
 
-    // Handle shift addition or update
-    const handleSaveShift = (shiftData) => {
-      if (!shiftData.employeeId || !shiftData.date) {
-        showToast("يرجى اختيار الموظف والتاريخ", "error");
+    // Handle shift addition or update (single or multiple dates)
+    const handleSaveShift = (shiftData, targetDates = null) => {
+      if (!shiftData.employeeId) {
+        showToast("يرجى اختيار الموظف", "error");
         return;
       }
-      const calculated = calculateHours(shiftData.start, shiftData.end);
-      const shiftToSave = { ...shiftData, hours: calculated };
 
-      if (shiftToSave.id) {
+      const calculated = calculateHours(shiftData.start, shiftData.end);
+      const datesToApply = targetDates && targetDates.length > 0 ? targetDates : [shiftData.date];
+
+      if (datesToApply.length === 1 && shiftData.id) {
+        // Update single existing shift
+        const shiftToSave = { ...shiftData, hours: calculated };
         setShifts(prev => prev.map(s => s.id === shiftToSave.id ? shiftToSave : s));
         showToast("تم تحديث الوردية بنجاح", "success");
       } else {
-        const newShift = { ...shiftToSave, id: `sh_${Date.now()}_${Math.random().toString(36).substr(2, 4)}` };
-        setShifts(prev => [...prev, newShift]);
-        showToast("تمت إضافة الوردية للجدول", "success");
+        // Add new shift(s) across selected date(s)
+        const newShifts = datesToApply.map(dStr => ({
+          ...shiftData,
+          id: `sh_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+          date: dStr,
+          hours: calculated
+        }));
+
+        setShifts(prev => [...prev, ...newShifts]);
+        showToast(
+          datesToApply.length > 1 
+            ? `تم إسناد الوردية بنجاح لـ (${getEmployeeById(shiftData.employeeId).name}) على ${datesToApply.length} أيام أسبوعية!`
+            : `تمت إضافة الوردية للجدول بنجاح`,
+          "success"
+        );
       }
     };
 
@@ -775,7 +790,8 @@
                   open: true,
                   employeeId: employees[0]?.id || '',
                   dateStr: `${selectedYear}-${String(selectedMonth).padStart(2, '0')}-01`,
-                  dayName: 'الأحد'
+                  dayName: 'الأحد',
+                  weekDays: weeklyData[0] || []
                 }),
                 className: 'px-3.5 py-2 bg-white text-emerald-800 hover:bg-slate-100 rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all flex items-center gap-2'
               },
@@ -944,7 +960,8 @@
                             open: true,
                             employeeId: emp.id,
                             dateStr: day.dateStr,
-                            dayName: day.dayName
+                            dayName: day.dayName,
+                            weekDays: daysInMonth
                           })
                         },
                           e('div', { className: 'min-h-[50px] flex flex-col gap-1 justify-center items-center' },
@@ -981,7 +998,7 @@
           )
         ),
 
-        // TAB 2: WEEKLY VIEW
+        // TAB 2: WEEKLY VIEW (WITH MULTI-DAY EASY ASSIGNMENT)
         currentTab === 'weekly' && e('div', { className: 'space-y-4 w-full' },
           e('div', { className: 'flex items-center gap-2 overflow-x-auto bg-white p-3 rounded-2xl border border-slate-200 shadow-sm w-full' },
             e('span', { className: 'text-xs font-bold text-slate-500 ml-2' }, 'اختر الأسبوع:'),
@@ -1015,10 +1032,15 @@
                       open: true,
                       employeeId: employees[0]?.id || '',
                       dateStr: day.dateStr,
-                      dayName: day.dayName
+                      dayName: day.dayName,
+                      weekDays: weeklyData[selectedWeekIndex] || []
                     }),
-                    className: 'w-7 h-7 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-700 flex items-center justify-center text-xs'
-                  }, e(Icon, { name: 'plus', className: 'text-emerald-700' }))
+                    title: 'إضافة وردية واختيار الموظف والأيام',
+                    className: 'px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1 text-xs font-bold shadow'
+                  },
+                    e(Icon, { name: 'plus', className: 'text-white' }),
+                    e('span', { className: 'text-[11px]' }, 'إسناد')
+                  )
                 ),
                 e('div', { className: 'p-3 space-y-2 flex-1 overflow-y-auto' },
                   dayShifts.map(sh => {
@@ -1027,7 +1049,13 @@
                       key: sh.id,
                       className: 'p-2.5 rounded-xl border text-xs relative cursor-pointer hover:shadow transition',
                       style: { borderRight: `4px solid ${emp.color}`, backgroundColor: '#f8fafc' },
-                      onClick: () => setDayModal({ open: true, employeeId: emp.id, dateStr: day.dateStr, dayName: day.dayName })
+                      onClick: () => setDayModal({
+                        open: true,
+                        employeeId: emp.id,
+                        dateStr: day.dateStr,
+                        dayName: day.dayName,
+                        weekDays: weeklyData[selectedWeekIndex] || []
+                      })
                     },
                       e('div', { className: 'flex items-center justify-between mb-1' },
                         e('span', { className: 'font-bold text-slate-800 text-xs' }, emp.name),
@@ -1144,7 +1172,8 @@
                       open: true,
                       employeeId: emp.id,
                       dateStr: `${selectedYear}-${String(selectedMonth).padStart(2, '0')}-01`,
-                      dayName: 'الأحد'
+                      dayName: 'الأحد',
+                      weekDays: daysInMonth
                     }),
                     className: 'text-emerald-700 hover:text-emerald-800 font-bold flex items-center gap-1'
                   },
@@ -1646,14 +1675,15 @@
 
       // DAY MULTIPLE SHIFTS MODAL DIALOG
       dayModal.open && e(DayShiftsModalDialog, {
-        employeeId: dayModal.employeeId,
+        employeeId: dayModal.employeeId || employees[0]?.id,
         dateStr: dayModal.dateStr,
         dayName: dayModal.dayName,
+        weekDays: dayModal.weekDays && dayModal.weekDays.length > 0 ? dayModal.weekDays : daysInMonth,
         employees: employees,
         shiftPresets: shiftPresets,
-        dayShifts: getShiftsForCell(dayModal.employeeId, dayModal.dateStr),
-        dayLeave: getLeaveForCell(dayModal.employeeId, dayModal.dateStr),
-        onClose: () => setDayModal({ open: false, employeeId: null, dateStr: null, dayName: null }),
+        getShiftsForCell: getShiftsForCell,
+        getLeaveForCell: getLeaveForCell,
+        onClose: () => setDayModal({ open: false, employeeId: null, dateStr: null, dayName: null, weekDays: [] }),
         onSaveShift: handleSaveShift,
         onDeleteShift: handleDeleteShift,
         onSaveLeave: handleSaveLeave,
@@ -1689,12 +1719,18 @@
     );
   }
 
-  // ----------------- DAY MULTIPLE SHIFTS MODAL DIALOG -----------------
+  // ----------------- ENHANCED DAY / MULTI-DAY SHIFTS MODAL DIALOG -----------------
 
-  function DayShiftsModalDialog({ employeeId, dateStr, dayName, employees, shiftPresets, dayShifts, dayLeave, onClose, onSaveShift, onDeleteShift, onSaveLeave, onDeleteLeave }) {
-    const currentEmp = employees.find(e => e.id === employeeId) || { name: 'الموظف', role: '', color: '#059669' };
-    const [selectedEmpId, setSelectedEmpId] = useState(employeeId);
+  function DayShiftsModalDialog({ employeeId, dateStr, dayName, weekDays, employees, shiftPresets, getShiftsForCell, getLeaveForCell, onClose, onSaveShift, onDeleteShift, onSaveLeave, onDeleteLeave }) {
+    // Editable Target Employee
+    const [selectedEmpId, setSelectedEmpId] = useState(employeeId || employees[0]?.id || '');
     const [currentDate, setCurrentDate] = useState(dateStr);
+
+    const currentEmp = employees.find(e => e.id === selectedEmpId) || { name: 'الموظف', role: '', color: '#059669' };
+
+    // Multi-day selection in this week/month
+    const [selectedDates, setSelectedDates] = useState([dateStr]);
+    const [applyToMultiple, setApplyToMultiple] = useState(false);
 
     const [newShiftPreset, setNewShiftPreset] = useState(shiftPresets[0]?.id || 'morning');
     const [newShiftName, setNewShiftName] = useState(shiftPresets[0]?.name || 'صباحي');
@@ -1715,7 +1751,28 @@
       }
     };
 
+    const toggleDate = (dStr) => {
+      if (selectedDates.includes(dStr)) {
+        if (selectedDates.length > 1) {
+          setSelectedDates(selectedDates.filter(d => d !== dStr));
+        }
+      } else {
+        setSelectedDates([...selectedDates, dStr]);
+      }
+    };
+
+    const selectAllWeekDays = () => {
+      setSelectedDates(weekDays.map(d => d.dateStr));
+    };
+
+    const selectWorkDays = () => {
+      setSelectedDates(weekDays.filter(d => !d.isFriday).map(d => d.dateStr));
+    };
+
     const handleAddShift = () => {
+      if (!selectedEmpId) return;
+      const targetDates = applyToMultiple ? selectedDates : [currentDate];
+
       onSaveShift({
         employeeId: selectedEmpId,
         date: currentDate,
@@ -1725,126 +1782,194 @@
         end: newEnd,
         isCompensation: isComp,
         substitutedFor: subFor
-      });
+      }, targetDates);
+
       setIsComp(false);
       setSubFor('');
+      if (applyToMultiple) {
+        setApplyToMultiple(false);
+      }
     };
 
+    // Live shifts for this selected employee on this day
+    const dayShifts = getShiftsForCell(selectedEmpId, currentDate);
+    const dayLeave = getLeaveForCell(selectedEmpId, currentDate);
     const dayTotalHours = dayShifts.reduce((sum, s) => sum + (Number(s.hours) || 0), 0);
 
     return e('div', { className: 'fixed inset-0 z-50 overflow-y-auto bg-slate-900 bg-opacity-60 flex items-center justify-center p-4' },
-      e('div', { className: 'bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 text-right space-y-5', onClick: ev => ev.stopPropagation() },
+      e('div', { className: 'bg-white dark:bg-slate-800 rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700 text-right space-y-5', onClick: ev => ev.stopPropagation() },
         
         // Header
-        e('div', { className: 'flex items-center justify-between border-b pb-3' },
+        e('div', { className: 'flex items-center justify-between border-b pb-3 dark:border-slate-700' },
           e('div', { className: 'flex items-center gap-3' },
-            e('div', { className: 'w-10 h-10 rounded-xl flex items-center justify-center text-white font-bold text-sm shadow', style: { backgroundColor: currentEmp.color } },
+            e('div', { className: 'w-11 h-11 rounded-2xl flex items-center justify-center text-white font-black text-base shadow', style: { backgroundColor: currentEmp.color } },
               currentEmp.name.charAt(0)
             ),
             e('div', null,
-              e('h3', { className: 'text-base font-extrabold text-slate-900' }, `ورديات: ${currentEmp.name}`),
-              e('p', { className: 'text-xs text-slate-500 font-bold' }, `تاريخ: ${currentDate} (${dayName || 'اليوم'})`)
+              e('h3', { className: 'text-base font-extrabold text-slate-900 dark:text-white' }, 'إسناد وتعديل الورديات'),
+              e('p', { className: 'text-xs text-slate-500 dark:text-slate-400 font-bold' }, `تاريخ اليوم: ${currentDate} (${dayName || 'اليوم'})`)
             )
           ),
-          e('button', { onClick: onClose, className: 'text-slate-400 hover:text-slate-600 text-sm' }, e(Icon, { name: 'close' }))
+          e('button', { onClick: onClose, className: 'text-slate-400 hover:text-slate-600 dark:hover:text-white text-sm' }, e(Icon, { name: 'close' }))
         ),
 
-        // Existing Shifts for this Day
+        // 1. SELECT EMPLOYEE (PROMINENT & EASY)
+        e('div', { className: 'bg-slate-50 dark:bg-slate-900/60 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-1.5' },
+          e('label', { className: 'block text-xs font-black text-slate-800 dark:text-slate-200' }, '👤 اختيار الموظف المراد إسناد الوردية له:'),
+          e('select', {
+            value: selectedEmpId,
+            onChange: ev => setSelectedEmpId(ev.target.value),
+            className: 'w-full px-3.5 py-2.5 bg-white dark:bg-slate-800 border-2 border-emerald-500 rounded-xl font-black text-sm text-slate-900 dark:text-white outline-none cursor-pointer shadow-sm'
+          },
+            employees.map(emp => e('option', { key: emp.id, value: emp.id }, `${emp.name} (${emp.role})`))
+          )
+        ),
+
+        // Existing Shifts for this Day & Employee
         e('div', { className: 'space-y-2' },
           e('div', { className: 'flex items-center justify-between text-xs' },
-            e('span', { className: 'font-extrabold text-slate-700' }, `الورديات المسندة لهذا اليوم (${dayShifts.length} ورديات):`),
-            e('span', { className: 'font-black text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200' },
-              `إجمالي الساعات اليومية: ${dayTotalHours} ساعة`
+            e('span', { className: 'font-extrabold text-slate-700 dark:text-slate-300' }, `الورديات المسندة لـ (${currentEmp.name}) في هذا اليوم (${dayShifts.length}):`),
+            e('span', { className: 'font-black text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800' },
+              `المجموع: ${dayTotalHours} ساعة`
             )
           ),
           
           dayShifts.length > 0 ? e('div', { className: 'space-y-2' },
             dayShifts.map((sh, idx) => e('div', {
               key: sh.id,
-              className: 'p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-3 text-xs'
+              className: 'p-3 bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-between gap-3 text-xs'
             },
               e('div', { className: 'space-y-0.5' },
                 e('div', { className: 'flex items-center gap-2' },
-                  e('span', { className: 'font-extrabold text-emerald-900 text-xs' }, `الوردية ${idx + 1}: ${sh.shiftName}`),
-                  e('span', { className: 'font-black text-slate-700 font-mono bg-white px-2 py-0.5 rounded border' }, `${sh.start} إلى ${sh.end}`),
-                  e('span', { className: 'text-xs font-bold text-emerald-700' }, `(${sh.hours}س)`)
+                  e('span', { className: 'font-extrabold text-emerald-900 dark:text-emerald-400 text-xs' }, `الوردية ${idx + 1}: ${sh.shiftName}`),
+                  e('span', { className: 'font-black text-slate-700 dark:text-slate-200 font-mono bg-white dark:bg-slate-800 px-2 py-0.5 rounded border dark:border-slate-600' }, `${sh.start} إلى ${sh.end}`),
+                  e('span', { className: 'text-xs font-bold text-emerald-700 dark:text-emerald-400' }, `(${sh.hours}س)`)
                 ),
-                sh.isCompensation && e('div', { className: 'text-[11px] text-amber-800 font-bold flex items-center gap-1' },
+                sh.isCompensation && e('div', { className: 'text-[11px] text-amber-800 dark:text-amber-300 font-bold flex items-center gap-1' },
                   e(Icon, { name: 'refresh', className: 'text-amber-600' }),
                   e('span', null, `تعويض عن الزميل: ${employees.find(item => item.id === sh.substitutedFor)?.name || 'زميل'}`)
                 )
               ),
               e('button', {
                 onClick: () => onDeleteShift(sh.id),
-                className: 'p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-xs font-bold transition flex items-center gap-1'
+                className: 'p-1.5 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-600 dark:text-rose-400 rounded-lg text-xs font-bold transition flex items-center gap-1'
               },
                 e(Icon, { name: 'trash', className: 'text-rose-600' }),
                 e('span', null, 'حذف')
               )
             ))
-          ) : e('div', { className: 'p-4 bg-slate-50 rounded-xl border border-dashed text-center text-slate-400 text-xs' },
-            'لا توجد أي ورديات مسندة لهذا اليوم حتى الآن'
+          ) : e('div', { className: 'p-3 bg-slate-50 dark:bg-slate-900/40 rounded-xl border border-dashed dark:border-slate-700 text-center text-slate-400 text-xs' },
+            `لا توجد أي ورديات مسندة لـ (${currentEmp.name}) في هذا اليوم`
           )
         ),
 
         // Leave Status
-        dayLeave ? e('div', { className: 'p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between text-xs' },
-          e('div', { className: 'flex items-center gap-2 font-bold text-rose-800' },
+        dayLeave ? e('div', { className: 'p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl flex items-center justify-between text-xs' },
+          e('div', { className: 'flex items-center gap-2 font-bold text-rose-800 dark:text-rose-300' },
             e(Icon, { name: 'plane', className: 'text-rose-600' }),
             e('span', null, `هذا اليوم مسجل كإجازة (${dayLeave.reason})`)
           ),
-          e('button', { onClick: () => onDeleteLeave(dayLeave.id), className: 'text-rose-700 hover:text-rose-900 text-xs font-bold underline' }, 'إلغاء الإجازة')
+          e('button', { onClick: () => onDeleteLeave(dayLeave.id), className: 'text-rose-700 dark:text-rose-400 hover:underline text-xs font-bold' }, 'إلغاء الإجازة')
         ) : null,
 
-        // Add Shift Section
-        e('div', { className: 'border-t pt-3 space-y-3' },
-          e('h4', { className: 'text-xs font-extrabold text-emerald-950 flex items-center gap-1.5' },
+        // 2. ADD SHIFT DETAILS
+        e('div', { className: 'border-t dark:border-slate-700 pt-3 space-y-3' },
+          e('h4', { className: 'text-xs font-extrabold text-emerald-950 dark:text-emerald-400 flex items-center gap-1.5' },
             e(Icon, { name: 'plus-circle', className: 'text-emerald-600' }),
-            e('span', null, '+ إضافة وردية أخرى لهذا اليوم')
+            e('span', null, `+ إضافة وردية جديدة لـ (${currentEmp.name})`)
           ),
           e('div', { className: 'grid grid-cols-2 gap-3 text-xs' },
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'قالب الوردية السريع'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'قالب الوردية السريع'),
               e('select', {
                 value: newShiftPreset,
                 onChange: ev => handlePresetSelect(ev.target.value),
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
               },
                 shiftPresets.map(p => e('option', { key: p.id, value: p.id }, `${p.name} (${p.start} - ${p.end})`)),
                 e('option', { value: 'custom' }, 'مخصص (أوقات يدوية)')
               )
             ),
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'اسم / مسمى الوردية'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'اسم / مسمى الوردية'),
               e('input', {
                 type: 'text',
                 value: newShiftName,
                 onChange: ev => setNewShiftName(ev.target.value),
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
               })
             ),
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'من الساعة (البداية)'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'من الساعة (البداية)'),
               e('input', {
                 type: 'time',
                 value: newStart,
                 onChange: ev => setNewStart(ev.target.value),
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold font-mono outline-none'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold font-mono outline-none dark:border-slate-700'
               })
             ),
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'إلى الساعة (النهاية)'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'إلى الساعة (النهاية)'),
               e('input', {
                 type: 'time',
                 value: newEnd,
                 onChange: ev => setNewEnd(ev.target.value),
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold font-mono outline-none'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold font-mono outline-none dark:border-slate-700'
+              })
+            )
+          ),
+
+          // 3. MULTI-DAY SELECTION IN THIS WEEK (REQUESTED FEATURE)
+          e('div', { className: 'p-3 bg-indigo-50 dark:bg-indigo-950/40 rounded-2xl border border-indigo-200 dark:border-indigo-800 space-y-2' },
+            e('div', { className: 'flex items-center justify-between' },
+              e('label', { className: 'flex items-center gap-2 cursor-pointer' },
+                e('input', {
+                  type: 'checkbox',
+                  checked: applyToMultiple,
+                  onChange: ev => setApplyToMultiple(ev.target.checked),
+                  className: 'w-4 h-4 text-indigo-600 rounded'
+                }),
+                e('span', { className: 'font-black text-xs text-indigo-900 dark:text-indigo-300' },
+                  '🔁 تكرار هذه الوردية على أيام متعددة في هذا الأسبوع'
+                )
+              ),
+              applyToMultiple && e('div', { className: 'flex items-center gap-1.5' },
+                e('button', {
+                  type: 'button',
+                  onClick: selectAllWeekDays,
+                  className: 'text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:underline'
+                }, 'كل الأسبوع'),
+                e('span', { className: 'text-indigo-300' }, '•'),
+                e('button', {
+                  type: 'button',
+                  onClick: selectWorkDays,
+                  className: 'text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:underline'
+                }, 'أيام العمل')
+              )
+            ),
+
+            applyToMultiple && e('div', { className: 'grid grid-cols-4 sm:grid-cols-7 gap-1.5 pt-1' },
+              weekDays.map(d => {
+                const isSelected = selectedDates.includes(d.dateStr);
+                return e('button', {
+                  type: 'button',
+                  key: d.dayNumber,
+                  onClick: () => toggleDate(d.dateStr),
+                  className: `p-1.5 rounded-xl border text-center transition-all ${
+                    isSelected 
+                      ? 'bg-indigo-600 text-white font-black border-indigo-700 shadow'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                  }`
+                },
+                  e('div', { className: 'text-[10px] font-bold' }, d.dayShort),
+                  e('div', { className: 'text-xs font-mono font-black' }, d.dayNumber)
+                );
               })
             )
           ),
 
           // Compensation check
-          e('div', { className: 'p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs space-y-2' },
+          e('div', { className: 'p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-200 dark:border-amber-800 text-xs space-y-2' },
             e('label', { className: 'flex items-center gap-2 cursor-pointer' },
               e('input', {
                 type: 'checkbox',
@@ -1852,13 +1977,13 @@
                 onChange: ev => setIsComp(ev.target.checked),
                 className: 'w-4 h-4 text-amber-600 rounded'
               }),
-              e('span', { className: 'font-bold text-amber-900' }, 'هذه الوردية بدل / تعويض عن زميل مجاز')
+              e('span', { className: 'font-bold text-amber-900 dark:text-amber-300' }, 'هذه الوردية بدل / تعويض عن زميل مجاز')
             ),
             isComp && e('div', null,
               e('select', {
                 value: subFor,
                 onChange: ev => setSubFor(ev.target.value),
-                className: 'w-full px-3 py-1.5 bg-white border border-amber-300 rounded-xl font-bold outline-none text-xs'
+                className: 'w-full px-3 py-1.5 bg-white dark:bg-slate-800 border border-amber-300 rounded-xl font-bold outline-none text-xs dark:border-amber-700'
               },
                 e('option', { value: '' }, '-- اختر الزميل المعوض عنه --'),
                 employees.filter(emp => emp.id !== selectedEmpId).map(emp => e('option', { key: emp.id, value: emp.id }, emp.name))
@@ -1869,12 +1994,12 @@
           e('div', { className: 'flex items-center justify-between pt-1' },
             e('button', {
               onClick: handleAddShift,
-              className: 'px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-extrabold flex items-center gap-2 shadow transition'
+              className: 'px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-lg transition'
             },
               e(Icon, { name: 'plus', className: 'text-white' }),
-              e('span', null, 'إضافة هذه الوردية لليوم')
+              e('span', null, applyToMultiple ? `إسناد الوردية على (${selectedDates.length}) أيام محددة` : 'إسناد الوردية لهذا اليوم')
             ),
-            e('button', { onClick: onClose, className: 'px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold' }, 'إغلاق')
+            e('button', { onClick: onClose, className: 'px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold' }, 'إغلاق')
           )
         )
       )
@@ -1893,29 +2018,29 @@
     });
 
     return e('div', { className: 'fixed inset-0 z-50 overflow-y-auto bg-slate-900 bg-opacity-60 flex items-center justify-center p-4' },
-      e('div', { className: 'bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 text-right space-y-4', onClick: ev => ev.stopPropagation() },
-        e('div', { className: 'flex items-center justify-between border-b pb-3' },
-          e('h3', { className: 'text-base font-extrabold text-slate-900' }, form.id ? 'تعديل بيانات الموظف' : 'إضافة موظف جديد'),
+      e('div', { className: 'bg-white dark:bg-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700 text-right space-y-4', onClick: ev => ev.stopPropagation() },
+        e('div', { className: 'flex items-center justify-between border-b pb-3 dark:border-slate-700' },
+          e('h3', { className: 'text-base font-extrabold text-slate-900 dark:text-white' }, form.id ? 'تعديل بيانات الموظف' : 'إضافة موظف جديد'),
           e('button', { onClick: onClose, className: 'text-slate-400 hover:text-slate-600 text-sm' }, e(Icon, { name: 'close' }))
         ),
         e('div', { className: 'space-y-3 text-xs' },
           e('div', null,
-            e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'الاسم الكامل'),
+            e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'الاسم الكامل'),
             e('input', {
               type: 'text',
               value: form.name,
               onChange: ev => setForm({ ...form, name: ev.target.value }),
               placeholder: 'مثلاً: د. أحمد المنشاوي',
-              className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+              className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
             })
           ),
           e('div', { className: 'grid grid-cols-2 gap-3' },
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'فئة الوظيفة'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'فئة الوظيفة'),
               e('select', {
                 value: form.roleType,
                 onChange: ev => setForm({ ...form, roleType: ev.target.value }),
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
               },
                 e('option', { value: 'pharmacist' }, 'صيدلي'),
                 e('option', { value: 'assistant' }, 'مساعد صيدلي / كاشير'),
@@ -1923,39 +2048,39 @@
               )
             ),
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'المسمى الوظيفي'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'المسمى الوظيفي'),
               e('input', {
                 type: 'text',
                 value: form.role,
                 onChange: ev => setForm({ ...form, role: ev.target.value }),
                 placeholder: 'مثال: صيدلي أول',
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
               })
             )
           ),
           e('div', { className: 'grid grid-cols-2 gap-3' },
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'الساعات الشهرية المستهدفة'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'الساعات الشهرية المستهدفة'),
               e('input', {
                 type: 'number',
                 value: form.targetHours,
                 onChange: ev => setForm({ ...form, targetHours: Number(ev.target.value) }),
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
               })
             ),
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'رقم الهاتف'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'رقم الهاتف'),
               e('input', {
                 type: 'text',
                 value: form.phone,
                 onChange: ev => setForm({ ...form, phone: ev.target.value }),
                 placeholder: '010...',
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
               })
             )
           ),
           e('div', null,
-            e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'لون التمييز في الجدول'),
+            e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'لون التمييز في الجدول'),
             e('div', { className: 'flex items-center gap-3' },
               e('input', {
                 type: 'color',
@@ -1967,8 +2092,8 @@
             )
           )
         ),
-        e('div', { className: 'flex items-center justify-end gap-2 pt-3 border-t' },
-          e('button', { onClick: onClose, className: 'px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold' }, 'إلغاء'),
+        e('div', { className: 'flex items-center justify-end gap-2 pt-3 border-t dark:border-slate-700' },
+          e('button', { onClick: onClose, className: 'px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold' }, 'إلغاء'),
           e('button', { onClick: () => onSave(form), className: 'px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold' }, 'حفظ الموظف')
         )
       )
@@ -1986,38 +2111,38 @@
     });
 
     return e('div', { className: 'fixed inset-0 z-50 overflow-y-auto bg-slate-900 bg-opacity-60 flex items-center justify-center p-4' },
-      e('div', { className: 'bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 text-right space-y-4', onClick: ev => ev.stopPropagation() },
-        e('div', { className: 'flex items-center justify-between border-b pb-3' },
-          e('h3', { className: 'text-base font-extrabold text-slate-900' }, form.id ? 'تعديل الإجازة والتعويض' : 'تسجيل إجازة وتعيين بديل معوض'),
+      e('div', { className: 'bg-white dark:bg-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700 text-right space-y-4', onClick: ev => ev.stopPropagation() },
+        e('div', { className: 'flex items-center justify-between border-b pb-3 dark:border-slate-700' },
+          e('h3', { className: 'text-base font-extrabold text-slate-900 dark:text-white' }, form.id ? 'تعديل الإجازة والتعويض' : 'تسجيل إجازة وتعيين بديل معوض'),
           e('button', { onClick: onClose, className: 'text-slate-400 hover:text-slate-600 text-sm' }, e(Icon, { name: 'close' }))
         ),
         e('div', { className: 'space-y-3 text-xs' },
           e('div', null,
-            e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'الموظف المجاز'),
+            e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'الموظف المجاز'),
             e('select', {
               value: form.employeeId,
               onChange: ev => setForm({ ...form, employeeId: ev.target.value }),
-              className: 'w-full px-3 py-2.5 bg-slate-50 border rounded-xl font-bold outline-none'
+              className: 'w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
             },
               employees.map(emp => e('option', { key: emp.id, value: emp.id }, emp.name))
             )
           ),
           e('div', { className: 'grid grid-cols-2 gap-3' },
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'تاريخ الإجازة'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'تاريخ الإجازة'),
               e('input', {
                 type: 'date',
                 value: form.date,
                 onChange: ev => setForm({ ...form, date: ev.target.value }),
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold font-mono outline-none'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold font-mono outline-none dark:border-slate-700'
               })
             ),
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'نوع وسبب الإجازة'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'نوع وسبب الإجازة'),
               e('select', {
                 value: form.reason,
                 onChange: ev => setForm({ ...form, reason: ev.target.value }),
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
               },
                 e('option', { value: 'إجازة اعتيادية' }, 'إجازة اعتيادية'),
                 e('option', { value: 'إجازة مرضية' }, 'إجازة مرضية'),
@@ -2027,40 +2152,40 @@
               )
             )
           ),
-          e('div', { className: 'p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200 space-y-2' },
-            e('label', { className: 'block font-black text-emerald-950' }, 'الزميل البديل المعوض (من يغطي الوردية)'),
+          e('div', { className: 'p-3.5 bg-emerald-50 dark:bg-emerald-950/40 rounded-2xl border border-emerald-200 dark:border-emerald-800 space-y-2' },
+            e('label', { className: 'block font-black text-emerald-950 dark:text-emerald-300' }, 'الزميل البديل المعوض (من يغطي الوردية)'),
             e('select', {
               value: form.substituteEmployeeId,
               onChange: ev => setForm({ ...form, substituteEmployeeId: ev.target.value }),
-              className: 'w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl font-bold outline-none'
+              className: 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 rounded-xl font-bold outline-none'
             },
               e('option', { value: '' }, '-- بدون زميل بديل --'),
               employees.filter(eItem => eItem.id !== form.employeeId).map(emp => e('option', { key: emp.id, value: emp.id }, emp.name))
             ),
             e('div', { className: 'flex items-center justify-between pt-1' },
-              e('span', { className: 'text-slate-600 font-bold text-xs' }, 'عدد الساعات المحتسبة للتعويض:'),
+              e('span', { className: 'text-slate-600 dark:text-slate-400 font-bold text-xs' }, 'عدد الساعات المحتسبة للتعويض:'),
               e('input', {
                 type: 'number',
                 value: form.hoursCovered,
                 onChange: ev => setForm({ ...form, hoursCovered: Number(ev.target.value) }),
-                className: 'w-20 px-2 py-1 bg-white border border-emerald-300 rounded-lg text-center font-bold'
+                className: 'w-20 px-2 py-1 bg-white dark:bg-slate-800 border border-emerald-300 rounded-lg text-center font-bold'
               })
             ),
-            e('p', { className: 'text-xs text-emerald-800 italic' }, '* سيتم إضافة ساعات التعويض لعداد الزميل البديل تلقائياً في الجدول الشهري.')
+            e('p', { className: 'text-xs text-emerald-800 dark:text-emerald-400 italic' }, '* سيتم إضافة ساعات التعويض لعداد الزميل البديل تلقائياً في الجدول الشهري.')
           ),
           e('div', null,
-            e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'ملاحظات إضافية'),
+            e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'ملاحظات إضافية'),
             e('input', {
               type: 'text',
               value: form.note,
               onChange: ev => setForm({ ...form, note: ev.target.value }),
               placeholder: 'مثال: تم التنسيق المسبق',
-              className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+              className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
             })
           )
         ),
-        e('div', { className: 'flex items-center justify-end gap-2 pt-3 border-t' },
-          e('button', { onClick: onClose, className: 'px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold' }, 'إلغاء'),
+        e('div', { className: 'flex items-center justify-end gap-2 pt-3 border-t dark:border-slate-700' },
+          e('button', { onClick: onClose, className: 'px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold' }, 'إلغاء'),
           e('button', { onClick: () => onSave(form), className: 'px-5 py-2 bg-amber-500 hover:bg-amber-400 text-white rounded-xl text-xs font-bold' }, 'تسجيل الإجازة')
         )
       )
@@ -2078,44 +2203,44 @@
     });
 
     return e('div', { className: 'fixed inset-0 z-50 overflow-y-auto bg-slate-900 bg-opacity-60 flex items-center justify-center p-4' },
-      e('div', { className: 'bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 text-right space-y-4', onClick: ev => ev.stopPropagation() },
-        e('div', { className: 'flex items-center justify-between border-b pb-3' },
-          e('h3', { className: 'text-base font-extrabold text-slate-900' }, form.id ? 'تعديل قالب الوردية' : 'إضافة قالب وردية جديد'),
+      e('div', { className: 'bg-white dark:bg-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700 text-right space-y-4', onClick: ev => ev.stopPropagation() },
+        e('div', { className: 'flex items-center justify-between border-b pb-3 dark:border-slate-700' },
+          e('h3', { className: 'text-base font-extrabold text-slate-900 dark:text-white' }, form.id ? 'تعديل قالب الوردية' : 'إضافة قالب وردية جديد'),
           e('button', { onClick: onClose, className: 'text-slate-400 hover:text-slate-600 text-sm' }, e(Icon, { name: 'close' }))
         ),
         e('div', { className: 'space-y-3 text-xs' },
           e('div', null,
-            e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'اسم القالب'),
+            e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'اسم القالب'),
             e('input', {
               type: 'text',
               value: form.name,
               onChange: ev => setForm({ ...form, name: ev.target.value }),
               placeholder: 'مثلاً: صباحي باكر',
-              className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+              className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
             })
           ),
           e('div', { className: 'grid grid-cols-2 gap-3' },
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'من الساعة'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'من الساعة'),
               e('input', {
                 type: 'time',
                 value: form.start,
                 onChange: ev => setForm({ ...form, start: ev.target.value }),
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
               })
             ),
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'إلى الساعة'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'إلى الساعة'),
               e('input', {
                 type: 'time',
                 value: form.end,
                 onChange: ev => setForm({ ...form, end: ev.target.value }),
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
               })
             )
           ),
           e('div', null,
-            e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'لون القالب'),
+            e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'لون القالب'),
             e('div', { className: 'flex items-center gap-3' },
               e('input', {
                 type: 'color',
@@ -2127,8 +2252,8 @@
             )
           )
         ),
-        e('div', { className: 'flex items-center justify-end gap-2 pt-3 border-t' },
-          e('button', { onClick: onClose, className: 'px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold' }, 'إلغاء'),
+        e('div', { className: 'flex items-center justify-end gap-2 pt-3 border-t dark:border-slate-700' },
+          e('button', { onClick: onClose, className: 'px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold' }, 'إلغاء'),
           e('button', { onClick: () => onSave(form), className: 'px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold' }, 'حفظ القالب')
         )
       )
@@ -2151,9 +2276,9 @@
     };
 
     return e('div', { className: 'fixed inset-0 z-50 overflow-y-auto bg-slate-900 bg-opacity-60 flex items-center justify-center p-4' },
-      e('div', { className: 'bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 text-right space-y-4', onClick: ev => ev.stopPropagation() },
-        e('div', { className: 'flex items-center justify-between border-b pb-3' },
-          e('h3', { className: 'text-base font-extrabold text-slate-900 flex items-center gap-2' },
+      e('div', { className: 'bg-white dark:bg-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700 text-right space-y-4', onClick: ev => ev.stopPropagation() },
+        e('div', { className: 'flex items-center justify-between border-b pb-3 dark:border-slate-700' },
+          e('h3', { className: 'text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2' },
             e(Icon, { name: 'sparkles', className: 'text-indigo-600' }),
             e('span', null, 'معالج التوزيع التلقائي للورديات')
           ),
@@ -2161,33 +2286,33 @@
         ),
         e('div', { className: 'space-y-3 text-xs' },
           e('div', null,
-            e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'اختر الموظف'),
+            e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'اختر الموظف'),
             e('select', {
               value: employeeId,
               onChange: ev => setEmployeeId(ev.target.value),
-              className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+              className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
             },
               employees.map(emp => e('option', { key: emp.id, value: emp.id }, emp.name))
             )
           ),
           e('div', null,
-            e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'قالب الوردية المراد تطبيقه'),
+            e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'قالب الوردية المراد تطبيقه'),
             e('select', {
               value: presetId,
               onChange: ev => setPresetId(ev.target.value),
-              className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold outline-none'
+              className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold outline-none dark:border-slate-700'
             },
               shiftPresets.map(p => e('option', { key: p.id, value: p.id }, `${p.name} (${p.start} - ${p.end})`))
             )
           ),
           e('div', null,
-            e('label', { className: 'block font-bold text-slate-700 mb-2' }, 'الأيام المراد إسناد الوردية فيها أسبوعياً:'),
+            e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-2' }, 'الأيام المراد إسناد الوردية فيها أسبوعياً:'),
             e('div', { className: 'grid grid-cols-4 gap-2' },
               ARABIC_DAYS.map((dayName, dIdx) => e('label', {
                 key: dIdx,
                 onClick: () => toggleDay(dIdx),
                 className: `flex items-center gap-1.5 p-2 rounded-lg border cursor-pointer text-xs ${
-                  daysOfWeek.includes(dIdx) ? 'bg-indigo-50 border-indigo-300 font-black text-indigo-900' : 'border-slate-200 text-slate-700'
+                  daysOfWeek.includes(dIdx) ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 font-black text-indigo-900 dark:text-indigo-200' : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                 }`
               },
                 e('input', { type: 'checkbox', checked: daysOfWeek.includes(dIdx), onChange: () => {}, className: 'rounded text-indigo-600' }),
@@ -2197,31 +2322,31 @@
           ),
           e('div', { className: 'grid grid-cols-2 gap-3' },
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'من يوم (رقم اليوم)'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'من يوم (رقم اليوم)'),
               e('input', {
                 type: 'number',
                 min: 1,
                 max: 31,
                 value: startDay,
                 onChange: ev => setStartDay(Number(ev.target.value)),
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold text-center'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold text-center dark:border-slate-700'
               })
             ),
             e('div', null,
-              e('label', { className: 'block font-bold text-slate-700 mb-1' }, 'إلى يوم (رقم اليوم)'),
+              e('label', { className: 'block font-bold text-slate-700 dark:text-slate-300 mb-1' }, 'إلى يوم (رقم اليوم)'),
               e('input', {
                 type: 'number',
                 min: 1,
                 max: 31,
                 value: endDay,
                 onChange: ev => setEndDay(Number(ev.target.value)),
-                className: 'w-full px-3 py-2 bg-slate-50 border rounded-xl font-bold text-center'
+                className: 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border rounded-xl font-bold text-center dark:border-slate-700'
               })
             )
           )
         ),
-        e('div', { className: 'flex items-center justify-end gap-2 pt-3 border-t' },
-          e('button', { onClick: onClose, className: 'px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold' }, 'إلغاء'),
+        e('div', { className: 'flex items-center justify-end gap-2 pt-3 border-t dark:border-slate-700' },
+          e('button', { onClick: onClose, className: 'px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold' }, 'إلغاء'),
           e('button', { onClick: () => onApply({ employeeId, presetId, daysOfWeek, startDay, endDay }), className: 'px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold' }, 'تطبيق على الجدول')
         )
       )

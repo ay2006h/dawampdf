@@ -1,6 +1,7 @@
 /* =========================================================
    PharmaShift - نظام إدارة دوام وورديات الصيدلية
    Full-Width, High-Contrast Stylesheet with Dark Mode Support
+   & Robust Pixel-Perfect A4 Print Engine
    ========================================================= */
 
 @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap');
@@ -230,7 +231,7 @@ body.dark-mode footer {
   background: #ffffff !important;
   color: #0f172a !important;
   margin: 0 auto 30px auto;
-  padding: 24px 28px;
+  padding: 22px 26px;
   border-radius: 8px;
   box-shadow: 0 4px 15px rgba(0, 0, 0, 0.08);
   border: 2px solid #0f172a;
@@ -280,41 +281,69 @@ body.dark-mode footer {
   background-color: #fef2f2;
 }
 
-/* Print Styles for High Definition PDF & Direct Printing */
+/* =========================================================
+   PRINT ENGINE (EXACT A4 OUTPUT - ZERO BLANK PAGES)
+   ========================================================= */
+
 @media print {
-  body, body.dark-mode {
-    background: white !important;
-    color: black !important;
+  html, body, body.dark-mode {
+    background: #ffffff !important;
+    color: #000000 !important;
     padding: 0 !important;
     margin: 0 !important;
+    width: 100% !important;
+    height: auto !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
-  .no-print {
+  /* Hide screen elements during printing */
+  .no-print,
+  header,
+  footer,
+  .toast-container,
+  nav {
     display: none !important;
   }
 
-  .print-only {
+  /* Unhide printable containers */
+  main {
     display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  #pdf-report-container {
+    display: block !important;
+    visibility: visible !important;
+    position: relative !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
   }
 
   @page {
     size: A4 portrait;
-    margin: 6mm;
+    margin: 6mm 6mm 6mm 6mm;
   }
 
   .clean-pdf-page {
+    display: block !important;
+    visibility: visible !important;
     box-shadow: none !important;
-    border: 2px solid #000 !important;
-    padding: 15px 20px !important;
-    margin: 0 !important;
+    border: 2px solid #000000 !important;
+    padding: 14px 18px !important;
+    margin: 0 auto 0 auto !important;
     width: 100% !important;
     max-width: 100% !important;
     page-break-inside: avoid !important;
     page-break-after: always !important;
     break-after: page !important;
-    height: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
   }
 
   .clean-pdf-page:last-child {

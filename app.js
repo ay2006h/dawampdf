@@ -1,10 +1,43 @@
 /**
  * PharmaShift - نظام إدارة دوام وورديات الصيدلية
- * Production React 18: Multi-Day Weekly Shift Assignment & Full Employee Selection
+ * Production React 18:
+ * - Direct A4 Printing (Zero blank pages) & High-Def Single-Page PDF
+ * - Cascade Employee Deletion (auto-removes all shifts & leaves)
+ * - Clear Employee Schedule (Per-Week or Full-Month)
+ * - Live Colleague Shift Conflict Alert & Strict Same-Person Collision Prevention
+ * - Multi-Day Weekly Shift Assignment & Full Employee Selection
  */
 
 (function() {
   const { useState, useEffect, useMemo, useRef, createElement: e } = React;
+
+  // ================= TIME OVERLAP & CONFLICT DETECTION HELPERS =================
+  function timeToMinutes(timeStr) {
+    if (!timeStr) return 0;
+    const [h, m] = timeStr.split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  }
+
+  function checkTimeOverlap(start1, end1, start2, end2) {
+    if (!start1 || !end1 || !start2 || !end2) return false;
+    let s1 = timeToMinutes(start1);
+    let e1 = timeToMinutes(end1);
+    if (e1 <= s1) e1 += 24 * 60; // overnight shift
+
+    let s2 = timeToMinutes(start2);
+    let e2 = timeToMinutes(end2);
+    if (e2 <= s2) e2 += 24 * 60; // overnight shift
+
+    return Math.max(s1, s2) < Math.min(e1, e2);
+  }
+
+  function calculateHours(start, end) {
+    if (!start || !end) return 0;
+    let sMin = timeToMinutes(start);
+    let eMin = timeToMinutes(end);
+    if (eMin <= sMin) eMin += 24 * 60;
+    return Math.round(((eMin - sMin) / 60) * 10) / 10;
+  }
 
   // ================= SVG ICON COMPONENT =================
   function Icon({ name, className = 'w-4 h-4', size = 16 }) {
@@ -257,18 +290,6 @@
     return shifts;
   }
 
-  function calculateHours(start, end) {
-    if (!start || !end) return 0;
-    const [sh, sm] = start.split(':').map(Number);
-    const [eh, em] = end.split(':').map(Number);
-    let sMin = sh * 60 + sm;
-    let eMin = eh * 60 + em;
-    if (eMin <= sMin) {
-      eMin += 24 * 60;
-    }
-    return Math.round(((eMin - sMin) / 60) * 10) / 10;
-  }
-
   // ================= MAIN REACT APP COMPONENT =================
   function App() {
     const [currentTab, setCurrentTab] = useState('matrix');
@@ -303,7 +324,7 @@
     const [toast, setToast] = useState({ message: '', type: 'success' });
     const showToast = (message, type = 'success') => {
       setToast({ message, type });
-      setTimeout(() => setToast({ message: '', type: 'success' }), 3500);
+      setTimeout(() => setToast({ message: '', type: 'success' }), 4000);
     };
 
     // Modal state for day cell management
@@ -442,23 +463,34 @@
       return weeks;
     }, [daysInMonth]);
 
-    // Handle shift addition or update (single or multiple dates)
+    // Handle shift addition with STRICT SAME-PERSON TIME OVERLAP PREVENTION
     const handleSaveShift = (shiftData, targetDates = null) => {
       if (!shiftData.employeeId) {
-        showToast("يرجى اختيار الموظف", "error");
+        showToast("يرجى اختيار الموظف أولاً", "error");
         return;
       }
 
       const calculated = calculateHours(shiftData.start, shiftData.end);
       const datesToApply = targetDates && targetDates.length > 0 ? targetDates : [shiftData.date];
 
+      // 1. STRICT CHECK: Prevent same-person overlapping shifts on any selected day
+      for (const dStr of datesToApply) {
+        const existingEmployeeShifts = shifts.filter(s => s.employeeId === shiftData.employeeId && s.date === dStr && s.id !== shiftData.id);
+        const hasCollision = existingEmployeeShifts.some(existing => checkTimeOverlap(shiftData.start, shiftData.end, existing.start, existing.end));
+
+        if (hasCollision) {
+          const emp = getEmployeeById(shiftData.employeeId);
+          showToast(`⛔ لا يمكن إسناد الوردية: الموظف (${emp.name}) لديه وردية متعارضة في نفس التوقيت في يوم (${dStr})!`, "error");
+          return;
+        }
+      }
+
+      // 2. Perform Save / Update
       if (datesToApply.length === 1 && shiftData.id) {
-        // Update single existing shift
         const shiftToSave = { ...shiftData, hours: calculated };
         setShifts(prev => prev.map(s => s.id === shiftToSave.id ? shiftToSave : s));
         showToast("تم تحديث الوردية بنجاح", "success");
       } else {
-        // Add new shift(s) across selected date(s)
         const newShifts = datesToApply.map(dStr => ({
           ...shiftData,
           id: `sh_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
@@ -469,7 +501,7 @@
         setShifts(prev => [...prev, ...newShifts]);
         showToast(
           datesToApply.length > 1 
-            ? `تم إسناد الوردية بنجاح لـ (${getEmployeeById(shiftData.employeeId).name}) على ${datesToApply.length} أيام أسبوعية!`
+            ? `تم إسناد الوردية بنجاح لـ (${getEmployeeById(shiftData.employeeId).name}) على ${datesToApply.length} أيام!`
             : `تمت إضافة الوردية للجدول بنجاح`,
           "success"
         );
@@ -479,6 +511,36 @@
     const handleDeleteShift = (shiftId) => {
       setShifts(prev => prev.filter(s => s.id !== shiftId));
       showToast("تم حذف الوردية", "info");
+    };
+
+    // CASCADE DELETE EMPLOYEE (AUTOMATICALLY REMOVES ALL SHIFTS & LEAVES)
+    const handleDeleteEmployee = (empId) => {
+      const emp = getEmployeeById(empId);
+      if (confirm(`هل أنت متأكد من حذف الموظف (${emp.name})؟\n⚠️ سيتم تلقائياً مسح وحذف كافة الورديات والإجازات وساعات التعويض المسندة له في الجداول.`)) {
+        setEmployees(prev => prev.filter(e => e.id !== empId));
+        setShifts(prev => prev.filter(s => s.employeeId !== empId && s.substitutedFor !== empId));
+        setLeaves(prev => prev.filter(l => l.employeeId !== empId && l.substituteEmployeeId !== empId));
+        showToast(`تم حذف الموظف (${emp.name}) وكافة بيانات وردياته من الجداول بنجاح`, "info");
+      }
+    };
+
+    // CLEAR EMPLOYEE SHIFTS FOR SPECIFIC WEEK OR FULL MONTH
+    const handleClearEmployeeShifts = (empId, mode, customWeekDays = null) => {
+      const emp = getEmployeeById(empId);
+      if (mode === 'week') {
+        const targetDays = customWeekDays || weeklyData[selectedWeekIndex] || [];
+        const dateSet = new Set(targetDays.map(d => d.dateStr));
+        if (confirm(`هل أنت متأكد من مسح جميع دوامات (${emp.name}) لهذا الأسبوع فقط؟`)) {
+          setShifts(prev => prev.filter(s => !(s.employeeId === empId && dateSet.has(s.date))));
+          showToast(`تم مسح دوام (${emp.name}) للأسبوع المحدد`, "info");
+        }
+      } else if (mode === 'month') {
+        const monthDates = new Set(daysInMonth.map(d => d.dateStr));
+        if (confirm(`هل أنت متأكد من مسح دوام (${emp.name}) لشهر ${ARABIC_MONTHS[selectedMonth - 1]} ${selectedYear} كاملاً؟`)) {
+          setShifts(prev => prev.filter(s => !(s.employeeId === empId && monthDates.has(s.date))));
+          showToast(`تم مسح كافة دوامات (${emp.name}) للشهر بالكامل`, "info");
+        }
+      }
     };
 
     const handleSaveEmployee = (empData) => {
@@ -495,13 +557,6 @@
         showToast("تمت إضافة الموظف بنجاح", "success");
       }
       setEmployeeModal({ open: false, data: null });
-    };
-
-    const handleDeleteEmployee = (empId) => {
-      if (confirm("هل أنت متأكد من حذف هذا الموظف؟")) {
-        setEmployees(prev => prev.filter(e => e.id !== empId));
-        showToast("تم حذف الموظف", "info");
-      }
     };
 
     const handleSaveLeave = (leaveData) => {
@@ -579,8 +634,8 @@
       daysInMonth.forEach(d => {
         if (d.dayNumber >= startDay && d.dayNumber <= endDay) {
           if (daysOfWeek.includes(d.dayOfWeekIndex)) {
-            const existingInSameTime = shifts.some(s => s.employeeId === employeeId && s.date === d.dateStr && s.start === preset.start);
-            if (!existingInSameTime) {
+            const hasConflict = shifts.some(s => s.employeeId === employeeId && s.date === d.dateStr && checkTimeOverlap(preset.start, preset.end, s.start, s.end));
+            if (!hasConflict) {
               newShiftsToAdd.push({
                 id: `sh_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
                 date: d.dateStr,
@@ -599,7 +654,7 @@
 
       setShifts(prev => [...prev, ...newShiftsToAdd]);
       setBatchModal({ open: false });
-      showToast(`تمت إضافة ${newShiftsToAdd.length} وردية تلقائياً`, "success");
+      showToast(`تمت إضافة ${newShiftsToAdd.length} وردية تلقائياً بنجاح`, "success");
     };
 
     const handleClearCurrentMonth = () => {
@@ -671,6 +726,18 @@
       reader.readAsText(file);
     };
 
+    // DIRECT PRINT (A4 ZERO BLANK PAGES)
+    const handleDirectPrint = () => {
+      if (currentTab !== 'pdf') {
+        setCurrentTab('pdf');
+        setTimeout(() => {
+          window.print();
+        }, 300);
+      } else {
+        window.print();
+      }
+    };
+
     const handleDownloadPDF = () => {
       const element = document.getElementById('pdf-report-container');
       if (!element) {
@@ -694,10 +761,10 @@
           showToast("تم تنزيل ملف الـ PDF بنجاح!", "success");
         }).catch(err => {
           console.error(err);
-          window.print();
+          handleDirectPrint();
         });
       } else {
-        window.print();
+        handleDirectPrint();
       }
     };
 
@@ -722,7 +789,7 @@
       
       // Toast Notification
       toast.message && e('div', {
-        className: `fixed bottom-5 left-5 z-50 flex items-center gap-3 px-5 py-3.5 rounded-xl shadow-2xl text-white font-bold text-sm border animate-bounce ${
+        className: `toast-container fixed bottom-5 left-5 z-50 flex items-center gap-3 px-5 py-3.5 rounded-xl shadow-2xl text-white font-bold text-sm border animate-bounce ${
           toast.type === 'success' ? 'bg-emerald-600 border-emerald-500' :
           toast.type === 'error' ? 'bg-rose-600 border-rose-500' : 'bg-sky-600 border-sky-500'
         }`
@@ -827,11 +894,11 @@
         )
       ),
 
-      // FULL-WIDTH MAIN CONTENT AREA
-      e('main', { className: 'flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 no-print' },
+      // FULL-WIDTH MAIN CONTENT AREA (NO `no-print` WRAPPER)
+      e('main', { className: 'flex-1 w-full px-4 sm:px-6 lg:px-8 py-6' },
         
-        // Filter Bar
-        e('div', { className: 'bg-white rounded-2xl shadow-sm border border-slate-200 p-4 mb-6 flex flex-wrap items-center justify-between gap-4 w-full' },
+        // Filter Bar (hidden in print)
+        e('div', { className: 'bg-white rounded-2xl shadow-sm border border-slate-200 p-4 mb-6 flex flex-wrap items-center justify-between gap-4 w-full no-print' },
           e('div', { className: 'flex items-center gap-3' },
             e('div', { className: 'flex items-center gap-1.5 bg-slate-100 px-3 py-2 rounded-xl border border-slate-200' },
               e(Icon, { name: 'calendar', className: 'text-emerald-600' }),
@@ -893,7 +960,7 @@
         ),
 
         // TAB 1: MONTHLY MATRIX
-        currentTab === 'matrix' && e('div', { className: 'space-y-4 w-full' },
+        currentTab === 'matrix' && e('div', { className: 'space-y-4 w-full no-print' },
           e('div', { className: 'flex flex-wrap items-center justify-between gap-3 text-xs bg-slate-50 p-3 rounded-xl border border-slate-200' },
             e('div', { className: 'flex items-center gap-4 flex-wrap' },
               e('span', { className: 'font-bold text-slate-600' }, 'دليل الورديات:'),
@@ -998,8 +1065,8 @@
           )
         ),
 
-        // TAB 2: WEEKLY VIEW (WITH MULTI-DAY EASY ASSIGNMENT)
-        currentTab === 'weekly' && e('div', { className: 'space-y-4 w-full' },
+        // TAB 2: WEEKLY VIEW
+        currentTab === 'weekly' && e('div', { className: 'space-y-4 w-full no-print' },
           e('div', { className: 'flex items-center gap-2 overflow-x-auto bg-white p-3 rounded-2xl border border-slate-200 shadow-sm w-full' },
             e('span', { className: 'text-xs font-bold text-slate-500 ml-2' }, 'اختر الأسبوع:'),
             weeklyData.map((week, wIdx) => e('button', {
@@ -1081,8 +1148,8 @@
           )
         ),
 
-        // TAB 3: STAFF
-        currentTab === 'staff' && e('div', { className: 'space-y-4 w-full' },
+        // TAB 3: STAFF (WITH RESET SHIFTS & CASCADE DELETE)
+        currentTab === 'staff' && e('div', { className: 'space-y-4 w-full no-print' },
           e('div', { className: 'flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm w-full' },
             e('div', { className: 'flex items-center gap-3' },
               e('div', { className: 'relative flex items-center' },
@@ -1143,10 +1210,12 @@
                     e('div', { className: 'flex items-center gap-1' },
                       e('button', {
                         onClick: () => setEmployeeModal({ open: true, data: emp }),
+                        title: 'تعديل بيانات الموظف',
                         className: 'w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center text-xs'
                       }, e(Icon, { name: 'pen', className: 'text-slate-600' })),
                       e('button', {
                         onClick: () => handleDeleteEmployee(emp.id),
+                        title: 'حذف الموظف مع كافة وردياته وإجازاته من الجدول',
                         className: 'w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center text-xs'
                       }, e(Icon, { name: 'trash', className: 'text-rose-600' }))
                     )
@@ -1164,6 +1233,18 @@
                       e('span', { className: 'text-slate-400' }, 'ساعات هذا الشهر:'),
                       e('span', { className: 'font-bold text-emerald-600' }, `${stats.actualHours} ساعة`)
                     )
+                  ),
+
+                  // Clear shifts shortcuts
+                  e('div', { className: 'mt-3 pt-2.5 border-t border-slate-100 flex items-center gap-2 text-[11px]' },
+                    e('button', {
+                      onClick: () => handleClearEmployeeShifts(emp.id, 'week'),
+                      className: 'px-2 py-1 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 rounded-lg font-bold border transition'
+                    }, 'مسح دوام أسبوع'),
+                    e('button', {
+                      onClick: () => handleClearEmployeeShifts(emp.id, 'month'),
+                      className: 'px-2 py-1 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 rounded-lg font-bold border transition'
+                    }, 'مسح دوام الشهر كامل')
                   )
                 ),
                 e('div', { className: 'mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs' },
@@ -1209,7 +1290,7 @@
         ),
 
         // TAB 4: LEAVES
-        currentTab === 'leaves' && e('div', { className: 'space-y-4 w-full' },
+        currentTab === 'leaves' && e('div', { className: 'space-y-4 w-full no-print' },
           e('div', { className: 'flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm w-full' },
             e('div', null,
               e('h2', { className: 'text-base font-extrabold text-slate-900' }, 'سجل الإجازات والتعويضات وساعات التغطية'),
@@ -1286,7 +1367,7 @@
         ),
 
         // TAB 5: STATS
-        currentTab === 'stats' && e('div', { className: 'space-y-4 w-full' },
+        currentTab === 'stats' && e('div', { className: 'space-y-4 w-full no-print' },
           e('div', { className: 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full' },
             e('div', { className: 'bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4' },
               e('div', { className: 'w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl' },
@@ -1368,13 +1449,13 @@
           )
         ),
 
-        // TAB 6: NEW CLEAN, HIGH-CONTRAST, SIMPLIFIED PDF EXPORT
+        // TAB 6: NEW CLEAN, HIGH-CONTRAST, SIMPLIFIED PDF EXPORT & DIRECT A4 PRINT
         currentTab === 'pdf' && e('div', { className: 'space-y-6 w-full' },
-          e('div', { className: 'bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4 w-full' },
+          e('div', { className: 'bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4 w-full no-print' },
             e('div', { className: 'flex items-center gap-4 flex-wrap' },
               e('div', null,
-                e('h2', { className: 'text-base font-extrabold text-slate-900' }, 'تصدير وطباعة جداول الدوام الفردية (PDF)'),
-                e('p', { className: 'text-xs text-slate-500' }, 'نموذج واضح ومباشر يبرز اسم الصيدلية وعنوانها واسم كل موظف ومواعيده فقط')
+                e('h2', { className: 'text-base font-extrabold text-slate-900' }, 'تصدير وطباعة جداول الدوام الفردية (PDF / A4)'),
+                e('p', { className: 'text-xs text-slate-500' }, 'نموذج مطابق لمعاينة A4 ومضبوط للطباعة بدون صفحات فارغة')
               ),
               e('div', { className: 'flex items-center gap-2 bg-slate-100 px-3 py-2 rounded-xl border border-slate-200' },
                 e('span', { className: 'text-xs font-bold text-slate-600' }, 'الموظف:'),
@@ -1397,7 +1478,7 @@
                 e('span', null, pdfSelectedEmployeeId === 'all' ? 'تنزيل PDF لجميع الموظفين' : 'تنزيل PDF للموظف المحدد')
               ),
               e('button', {
-                onClick: () => window.print(),
+                onClick: handleDirectPrint,
                 className: 'px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow transition'
               },
                 e(Icon, { name: 'print', className: 'text-white' }),
@@ -1462,20 +1543,20 @@
                 },
                   
                   // TOP PROMINENT PHARMACY HEADER (BIG, BOLD & CRYSTAL CLEAR)
-                  e('div', { className: 'text-center border-b-2 border-slate-900 pb-3 mb-3' },
-                    e('h1', { className: 'text-2xl sm:text-3xl font-black text-slate-950 tracking-wide mb-1' },
+                  e('div', { className: 'text-center border-b-2 border-slate-900 pb-2.5 mb-2.5' },
+                    e('h1', { className: 'text-2xl sm:text-3xl font-black text-slate-950 tracking-wide mb-1 leading-tight' },
                       pharmacyInfo.name || 'اسم الصيدلية'
                     ),
-                    e('p', { className: 'text-sm font-bold text-slate-800' },
-                      `${pharmacyInfo.branch || 'الفرع الرئيسي'} ${pharmacyInfo.phone ? '• هاتف: ' + pharmacyInfo.phone : ''}`
+                    e('p', { className: 'text-xs font-bold text-slate-800' },
+                      `${pharmacyInfo.branch || 'الفرع الرئيسي'} ${pharmacyInfo.phone ? ' • هاتف: ' + pharmacyInfo.phone : ''}`
                     ),
-                    e('div', { className: 'mt-1 inline-block bg-slate-900 text-white font-extrabold text-xs px-4 py-1 rounded-full' },
+                    e('div', { className: 'mt-1 inline-block bg-slate-900 text-white font-extrabold text-xs px-4 py-0.5 rounded-full' },
                       `جدول دوام شهر: ${ARABIC_MONTHS[selectedMonth - 1]} لسنة ${selectedYear}`
                     )
                   ),
 
                   // EMPLOYEE INFORMATION BANNER (CLEAR & BOLD)
-                  e('div', { className: 'bg-slate-100 border-2 border-slate-900 p-2.5 rounded-lg mb-3 flex items-center justify-between text-xs' },
+                  e('div', { className: 'bg-slate-100 border-2 border-slate-900 p-2.5 rounded-lg mb-2.5 flex items-center justify-between text-xs' },
                     e('div', { className: 'flex items-center gap-2' },
                       e('span', { className: 'text-slate-600 font-bold' }, 'اسم الموظف:'),
                       e('span', { className: 'text-base font-black text-slate-950' }, emp.name),
@@ -1494,7 +1575,7 @@
                   ),
 
                   // 2-COLUMN SIDE-BY-SIDE MONTHLY SCHEDULE (1-PAGE A4)
-                  e('div', { className: 'grid grid-cols-2 gap-3 mb-3' },
+                  e('div', { className: 'grid grid-cols-2 gap-3 mb-2.5' },
                     e('div', null,
                       e('div', { className: 'text-center font-black text-xs bg-slate-800 text-white py-1 rounded-t border border-slate-800' },
                         'الأيام ( 1 إلى 16 )'
@@ -1510,7 +1591,7 @@
                   ),
 
                   // BOTTOM SIGNATURES (CLEAN & DIRECT)
-                  e('div', { className: 'border-t-2 border-slate-900 pt-3 mt-2 flex items-center justify-between text-xs font-bold text-slate-800' },
+                  e('div', { className: 'border-t-2 border-slate-900 pt-2 mt-2 flex items-center justify-between text-xs font-bold text-slate-800' },
                     e('div', null,
                       e('span', { className: 'text-slate-600' }, 'توقيع واستلام الموظف: '),
                       e('span', { className: 'text-slate-400 font-mono' }, '....................................')
@@ -1527,7 +1608,7 @@
         ),
 
         // TAB 7: SETTINGS
-        currentTab === 'settings' && e('div', { className: 'space-y-6 w-full' },
+        currentTab === 'settings' && e('div', { className: 'space-y-6 w-full no-print' },
           e('div', { className: 'bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4 w-full' },
             e('h2', { className: 'text-base font-extrabold text-slate-900 flex items-center gap-2' },
               e(Icon, { name: 'medical', className: 'text-emerald-600' }),
@@ -1665,7 +1746,7 @@
         )
       ),
 
-      // FULL-WIDTH FOOTER
+      // FULL-WIDTH FOOTER (hidden in print)
       e('footer', { className: 'bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-500 no-print w-full mt-auto' },
         e('div', { className: 'w-full px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-2' },
           e('span', null, 'نظام إدارة دوام الصيدلية والورديات الشهرية © 2026'),
@@ -1681,6 +1762,7 @@
         weekDays: dayModal.weekDays && dayModal.weekDays.length > 0 ? dayModal.weekDays : daysInMonth,
         employees: employees,
         shiftPresets: shiftPresets,
+        allShifts: shifts,
         getShiftsForCell: getShiftsForCell,
         getLeaveForCell: getLeaveForCell,
         onClose: () => setDayModal({ open: false, employeeId: null, dateStr: null, dayName: null, weekDays: [] }),
@@ -1721,8 +1803,8 @@
 
   // ----------------- ENHANCED DAY / MULTI-DAY SHIFTS MODAL DIALOG -----------------
 
-  function DayShiftsModalDialog({ employeeId, dateStr, dayName, weekDays, employees, shiftPresets, getShiftsForCell, getLeaveForCell, onClose, onSaveShift, onDeleteShift, onSaveLeave, onDeleteLeave }) {
-    // Editable Target Employee
+  function DayShiftsModalDialog({ employeeId, dateStr, dayName, weekDays, employees, shiftPresets, allShifts, getShiftsForCell, getLeaveForCell, onClose, onSaveShift, onDeleteShift, onSaveLeave, onDeleteLeave }) {
+    // Target Employee
     const [selectedEmpId, setSelectedEmpId] = useState(employeeId || employees[0]?.id || '');
     const [currentDate, setCurrentDate] = useState(dateStr);
 
@@ -1768,6 +1850,24 @@
     const selectWorkDays = () => {
       setSelectedDates(weekDays.filter(d => !d.isFriday).map(d => d.dateStr));
     };
+
+    // Live Detection: Colleague Overlap Notice on this date & time
+    const colleagueOverlaps = useMemo(() => {
+      return (allShifts || []).filter(s => 
+        s.date === currentDate && 
+        s.employeeId !== selectedEmpId && 
+        checkTimeOverlap(newStart, newEnd, s.start, s.end)
+      );
+    }, [allShifts, currentDate, selectedEmpId, newStart, newEnd]);
+
+    // Live Detection: Same Employee Collision on this date & time
+    const selfCollision = useMemo(() => {
+      return (allShifts || []).find(s => 
+        s.date === currentDate && 
+        s.employeeId === selectedEmpId && 
+        checkTimeOverlap(newStart, newEnd, s.start, s.end)
+      );
+    }, [allShifts, currentDate, selectedEmpId, newStart, newEnd]);
 
     const handleAddShift = () => {
       if (!selectedEmpId) return;
@@ -1919,7 +2019,27 @@
             )
           ),
 
-          // 3. MULTI-DAY SELECTION IN THIS WEEK (REQUESTED FEATURE)
+          // LIVE CONFLICT WARNING: SAME EMPLOYEE COLLISION
+          selfCollision && e('div', { className: 'p-3 bg-rose-50 dark:bg-rose-950/60 rounded-xl border border-rose-300 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 font-bold flex items-center gap-2' },
+            e(Icon, { name: 'warning', className: 'text-rose-600 flex-shrink-0' }),
+            e('span', null, `⛔ تنبيه تعارض: (${currentEmp.name}) لديه وردية بالفعل في نفس هذا التوقيت (${selfCollision.start} إلى ${selfCollision.end}) في هذا اليوم!`)
+          ),
+
+          // LIVE NOTICE: COLLEAGUE OVERLAP
+          colleagueOverlaps.length > 0 && e('div', { className: 'p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-300 dark:border-amber-700 text-xs text-amber-900 dark:text-amber-200 font-semibold space-y-1' },
+            e('div', { className: 'flex items-center gap-1.5 font-bold' },
+              e(Icon, { name: 'info', className: 'text-amber-600 flex-shrink-0' }),
+              e('span', null, `👥 إشعار تداخل دوام مع زملاء آخرين (${colleagueOverlaps.length}):`)
+            ),
+            e('div', { className: 'text-[11px] space-y-0.5 pr-5' },
+              colleagueOverlaps.map(co => {
+                const colleague = employees.find(item => item.id === co.employeeId);
+                return e('div', { key: co.id }, `• ${colleague ? colleague.name : 'زميل'}: ${co.shiftName} (${co.start} - ${co.end})`);
+              })
+            )
+          ),
+
+          // 3. MULTI-DAY SELECTION IN THIS WEEK
           e('div', { className: 'p-3 bg-indigo-50 dark:bg-indigo-950/40 rounded-2xl border border-indigo-200 dark:border-indigo-800 space-y-2' },
             e('div', { className: 'flex items-center justify-between' },
               e('label', { className: 'flex items-center gap-2 cursor-pointer' },
@@ -1994,7 +2114,12 @@
           e('div', { className: 'flex items-center justify-between pt-1' },
             e('button', {
               onClick: handleAddShift,
-              className: 'px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-lg transition'
+              disabled: !!selfCollision,
+              className: `px-5 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-lg transition ${
+                selfCollision 
+                  ? 'bg-slate-400 text-slate-200 cursor-not-allowed'
+                  : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+              }`
             },
               e(Icon, { name: 'plus', className: 'text-white' }),
               e('span', null, applyToMultiple ? `إسناد الوردية على (${selectedDates.length}) أيام محددة` : 'إسناد الوردية لهذا اليوم')
